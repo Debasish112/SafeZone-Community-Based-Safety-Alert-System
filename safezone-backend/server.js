@@ -2,40 +2,38 @@ const express = require('express');
 const http = require('http');
 const socketio = require('socket.io');
 const dotenv = require('dotenv');
-const cors = require('cors'); // 1. Import the cors package
+const cors = require('cors');
 const connectDB = require('./config/db');
 const User = require('./models/User');
+const ActiveHazard = require('./models/ActiveHazard');
+const { scheduleHazardPolling } = require('./hazardScheduler');
 
 dotenv.config();
 connectDB();
 
 const app = express();
-
-// 2. Use the cors middleware
-// This will add the necessary headers to allow requests from your frontend
 app.use(cors());
+
 
 const server = http.createServer(app);
 const io = socketio(server, {
   cors: {
-    origin: "*", // Allows all origins for Socket.IO
+    origin: "*",
     methods: ["GET", "POST"]
   }
 });
 
-// Middleware to parse JSON
 app.use(express.json());
 
-// --- Socket.IO and User Map Setup ---
 app.set('socketio', io);
 const userSocketMap = new Map();
 app.set('userSocketMap', userSocketMap);
 
 // --- API Routes ---
-// This must come *after* app.use(cors())
 app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api/users', require('./routes/userRoutes'));
 app.use('/api/alerts', require('./routes/alertRoutes'));
+app.use('/api/hazards', require('./routes/hazardRoutes'));
 
 // --- Socket.IO Connection Handling ---
 io.on('connection', (socket) => {
@@ -71,6 +69,13 @@ io.on('connection', (socket) => {
     }
   });
 });
+
+// --- BACKGROUND JOBS ---
+// Reschedule hazards on server startup
+(async () => {
+  const activeHazards = await ActiveHazard.find({ status: { $in: ['active', 'polling_resolution'] } });
+  activeHazards.forEach(hazard => scheduleHazardPolling(hazard, app));
+})();
 
 const PORT = process.env.PORT || 5000;
 server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
